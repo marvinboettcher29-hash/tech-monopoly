@@ -2,7 +2,7 @@
 
 Ein Monopoly-Klon für den Browser — statt Straßen kauft man Tech-Firmen: von den Web-Dinos AltaVista & Netscape über Zoom, Spotify und Netflix bis zu den KI-Laboren Anthropic & OpenAI und den Giganten Google & Apple.
 
-**[▶ Direkt im Browser spielen](https://marvinboettcher29-hash.github.io/tech-monopoly/)**
+**[▶ Direkt im Browser spielen](https://mrvnbttchr.github.io/tech-monopoly/)**
 
 ## Features
 
