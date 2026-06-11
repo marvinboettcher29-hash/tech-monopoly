@@ -59,7 +59,7 @@
   }
   .cell .tok{
     position:absolute; bottom:2px; left:0; right:0; z-index:3;
-    display:flex; justify-content:center; gap:1px; font-size:12px;
+    display:flex; justify-content:center; gap:1px; font-size:17px;
     pointer-events:none; flex-wrap:wrap;
   }
   .cell.owned{box-shadow:inset 0 0 0 2px var(--oc), inset 0 0 14px -6px var(--oc);}
@@ -140,6 +140,50 @@
   .pRow.lose .money{animation:flashR .9s ease-out;}
   @keyframes flashG{0%{color:var(--good); transform:scale(1.3);} 100%{}}
   @keyframes flashR{0%{color:var(--bad); transform:scale(1.3);} 100%{}}
+  /* ---------- Toast (Dividenden-Banner) ---------- */
+  #toast{
+    position:absolute; top:5%; left:50%; z-index:6; pointer-events:none;
+    transform:translateX(-50%) translateY(-8px) scale(.85); opacity:0;
+    transition:transform .25s ease-out, opacity .25s ease-out;
+    background:rgba(13,17,23,.82); backdrop-filter:blur(6px);
+    border:1px solid rgba(88,166,255,.35); border-radius:999px;
+    padding:8px 18px; font-size:13.5px; font-weight:700; white-space:nowrap;
+    box-shadow:0 4px 24px rgba(0,0,0,.5);
+  }
+  #toast.show{transform:translateX(-50%) translateY(0) scale(1); opacity:1;}
+  #toast .tBad{color:var(--bad);} #toast .tGood{color:var(--good);}
+  /* ---------- Ereigniskarten (Flip) ---------- */
+  .cardStage{display:flex; justify-content:center; perspective:900px; padding:8px 0 4px;}
+  .gameCard{position:relative; width:240px; height:150px; cursor:pointer;
+    transform-style:preserve-3d; transition:transform .55s cubic-bezier(.3,.7,.3,1.05);}
+  .gameCard.flipped{transform:rotateY(180deg); cursor:default;}
+  .cardFace{position:absolute; inset:0; backface-visibility:hidden; -webkit-backface-visibility:hidden;
+    border-radius:14px; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:7px; padding:14px; text-align:center;}
+  .cardBack{font-size:36px; font-weight:800; letter-spacing:2px; border:2px dashed;}
+  .cardBack .deckName{font-size:13px;}
+  .cardHint{font-size:10px; color:var(--dim); letter-spacing:1px; font-weight:600;}
+  .newsCard .cardBack{border-color:#f0883e; color:#f0883e;
+    background:linear-gradient(160deg,#251a0f,#16110d); box-shadow:0 0 26px -8px #f0883e;}
+  .vcCard .cardBack{border-color:#3fb950; color:#3fb950;
+    background:linear-gradient(160deg,#0f2418,#0d1610); box-shadow:0 0 26px -8px #3fb950;}
+  .cardFront{transform:rotateY(180deg); background:var(--panel); border:1px solid var(--border);}
+  .newsCard .cardFront{border-top:4px solid #f0883e;}
+  .vcCard .cardFront{border-top:4px solid #3fb950;}
+  .cardLabel{font-size:10.5px; letter-spacing:2px; color:var(--dim); text-transform:uppercase; font-weight:800;}
+  .cardTxt{font-size:13.5px; line-height:1.5;}
+  /* ---------- Handel ---------- */
+  .tCols{display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:10px;}
+  .tHead{font-size:11px; font-weight:800; letter-spacing:1px; color:var(--dim);
+    text-transform:uppercase; margin-bottom:6px;}
+  .tItem{display:flex; align-items:center; gap:6px; font-size:12px; padding:5px 7px;
+    border:1px solid var(--border); border-radius:6px; margin-bottom:4px; cursor:pointer; user-select:none;}
+  .tItem:hover{border-color:var(--dim);}
+  .tItem.sel{border-color:var(--accent); background:rgba(88,166,255,.13);}
+  .tItem .tp{margin-left:auto; color:var(--dim); font-size:11px;}
+  .tMoney{display:flex; align-items:center; gap:6px; margin-top:8px; font-size:12px; color:var(--dim);}
+  .tMoney input{width:84px; background:var(--cell); border:1px solid var(--border);
+    color:var(--text); border-radius:6px; padding:5px 7px; font-size:13px;}
   /* ---------- Portfolio ---------- */
   .pfHead{display:flex; justify-content:space-between; align-items:center; font-size:13px; font-weight:700;}
   .pfPin{font-size:10px; color:var(--dim); font-weight:600;}
@@ -415,6 +459,7 @@ function buildBoard(){
   const center = document.createElement("div");
   center.id = "center";
   center.innerHTML = `
+    <div id="toast"></div>
     <div class="band"><span>TECH&nbsp;MONOPOLY</span></div>
     <div class="deck dknews">📰<br>TECH-<br>NEWS</div>
     <div class="deck dkvc">💰<br>VENTURE<br>CAPITAL</div>
@@ -437,6 +482,15 @@ function fitRotated(){
   });
 }
 window.addEventListener("resize", fitRotated);
+
+/* ================= Toast ================= */
+function showToast(html, dur=2800){
+  const t = $("#toast");
+  t.innerHTML = html;
+  t.classList.add("show");
+  clearTimeout(t._tm);
+  t._tm = setTimeout(()=>t.classList.remove("show"), dur);
+}
 
 /* ================= Geld-Effekte ================= */
 function rectCenter(r){ return {x:r.left+r.width/2, y:r.top+r.height/2}; }
@@ -620,6 +674,7 @@ function updateUI(){
     html += `<button onclick="endTurn()">Zug beenden ➜</button>`;
   }
   html += `<button class="sec" onclick="openManage()" ${S.busy?"disabled":""}>🏗️ Verwalten</button>`;
+  html += `<button class="sec" onclick="openTrade()" ${S.busy?"disabled":""}>🤝 Handel</button>`;
   html += `<button class="sec" onclick="confirmNewGame()">Neu</button>`;
   A.innerHTML = html;
 }
@@ -832,6 +887,7 @@ function payRent(p, idx, done){
   const f = BOARD[idx], owner = S.players[S.owner[idx]];
   const rent = calcRent(idx);
   log(`${f.n} gehört ${owner.name} – Lizenzgebühr: ${fmt(rent)}`, "bad");
+  showToast(`${p.token} ${p.name} zahlt <span class="tBad">${fmt(rent)}</span> Dividende an ${owner.token} ${owner.name}`);
   settle(p, rent, owner, `Gebühr an ${owner.name}`, done);
 }
 
@@ -903,14 +959,33 @@ function drawCard(p, deckName, done){
   $("#cardBox").style.display = "block";
   $("#cardType").textContent = label;
   $("#cardText").textContent = card.text;
+  const cls = deckName==="news" ? "newsCard" : "vcCard";
+  showModal(`
+    <div class="cardStage">
+      <div class="gameCard ${cls}" id="gameCard">
+        <div class="cardFace cardBack">${deckName==="news"?"📰":"💰"}
+          <div class="deckName">${deckName==="news"?"TECH-NEWS":"VENTURE CAPITAL"}</div>
+          <div class="cardHint">${p.bot ? `🤖 ${p.name} zieht…` : "▶ Tippen zum Ziehen"}</div>
+        </div>
+        <div class="cardFace cardFront">
+          <div class="cardLabel">${label} · ${p.token} ${p.name}</div>
+          <div class="cardTxt">${card.text}</div>
+        </div>
+      </div>
+    </div>
+    <div class="btns" style="justify-content:center"><button id="mOk" disabled>OK</button></div>`);
+  const el = $("#gameCard"), ok = $("#mOk");
   if(p.bot){
-    log(`🃏 ${card.text}`);
-    setTimeout(()=>applyCard(p, card, done), 1400);
-    return;
+    setTimeout(()=>el.classList.add("flipped"), 750);
+    setTimeout(()=>{ hideModal(); applyCard(p, card, done); }, 2700);
+  } else {
+    el.onclick = ()=>{
+      if(el.classList.contains("flipped")) return;
+      el.classList.add("flipped");
+      ok.disabled = false;
+    };
+    ok.onclick = ()=>{ hideModal(); applyCard(p, card, done); };
   }
-  showModal(`<h2>${label}</h2><p style="font-size:15px;line-height:1.5">${card.text}</p>
-    <div class="btns"><button id="mOk">OK</button></div>`);
-  $("#mOk").onclick = ()=>{ hideModal(); applyCard(p, card, done); };
 }
 
 function applyCard(p, c, done){
@@ -923,7 +998,11 @@ function applyCard(p, c, done){
     let sum = 0;
     const others = S.players.filter(q=>q.alive && q.id!==p.id);
     const next = (i)=>{
-      if(i>=others.length){ log(`${p.name} kassiert insgesamt ${fmt(sum)}.`, "good"); updateUI(); done(); return; }
+      if(i>=others.length){
+        log(`${p.name} kassiert insgesamt ${fmt(sum)}.`, "good");
+        showToast(`${p.token} ${p.name} kassiert <span class="tGood">${fmt(sum)}</span> Abo-Dividende`);
+        updateUI(); done(); return;
+      }
       const before = p.money;
       settle(others[i], c.fromEach, p, `Abo an ${p.name}`, ()=>{ sum += p.money-before; next(i+1); });
     };
@@ -1089,6 +1168,141 @@ function sellProp(idx){
   p.money += f.price/2;
   log(`${p.name} verkauft ${f.n} an die Bank (+${fmt(f.price/2)}).`);
   updateUI(); renderManage();
+}
+
+/* ================= Handel ================= */
+let trade = null;
+
+function tradeable(pid){
+  return Object.keys(S.owner).filter(k=>S.owner[k]===pid).map(Number).filter(idx=>{
+    const f = BOARD[idx];
+    return f.t!=="p" || !groupIdx(f.g).some(i=>(S.houses[i]||0)>0);
+  }).sort((a,b)=>a-b);
+}
+
+function openTrade(){
+  if(S.busy || S.over) return;
+  const p = curP();
+  const partners = S.players.filter(q=>q.alive && q.id!==p.id);
+  showModal(`<h2>🤝 Handel – mit wem?</h2>
+    <p style="font-size:12px;color:var(--dim);margin-bottom:8px">Firmen sind nur handelbar, solange ihr Branchen-Set unbebaut ist.</p>
+    ${partners.map(q=>`<button class="sec" style="width:100%;margin:3px 0;text-align:left"
+      onclick="startTrade(${q.id})">${q.token} ${q.name} ${q.bot?"🤖":""} · ${fmt(q.money)} · ${tradeable(q.id).length} handelbare Firmen</button>`).join("")}
+    <div class="btns"><button class="sec" onclick="hideModal()">Abbrechen</button></div>`);
+}
+
+function startTrade(qid){
+  trade = {a:S.cur, b:qid, give:new Set(), get:new Set(), giveM:0, getM:0};
+  renderTrade();
+}
+
+function syncTradeMoney(){
+  const g = $("#tGiveM"), r = $("#tGetM");
+  if(g) trade.giveM = Math.max(0, parseInt(g.value)||0);
+  if(r) trade.getM = Math.max(0, parseInt(r.value)||0);
+}
+
+function tradeToggle(which, idx){
+  syncTradeMoney();
+  const set = which==="give" ? trade.give : trade.get;
+  set.has(idx) ? set.delete(idx) : set.add(idx);
+  renderTrade();
+}
+
+function tradeItemRow(idx, which, set){
+  const f = BOARD[idx];
+  const col = f.t==="p" ? GROUP_COLORS[f.g] : f.t==="isp" ? GROUP_COLORS.isp : GROUP_COLORS.util;
+  return `<div class="tItem ${set.has(idx)?"sel":""}" onclick="tradeToggle('${which}',${idx})">
+    <span class="grpColor" style="background:${col}"></span> ${f.n}
+    <span class="tp">${fmt(f.price)}</span></div>`;
+}
+
+function renderTrade(){
+  const A = S.players[trade.a], B = S.players[trade.b];
+  const listA = tradeable(A.id).map(i=>tradeItemRow(i,"give",trade.give)).join("")
+    || `<div style="color:var(--dim);font-size:11px;padding:4px 0">keine handelbaren Firmen</div>`;
+  const listB = tradeable(B.id).map(i=>tradeItemRow(i,"get",trade.get)).join("")
+    || `<div style="color:var(--dim);font-size:11px;padding:4px 0">keine handelbaren Firmen</div>`;
+  showModal(`<h2>🤝 ${A.token} ${A.name} ⇄ ${B.token} ${B.name} ${B.bot?"🤖":""}</h2>
+    <div class="tCols">
+      <div><div class="tHead">Du gibst</div>${listA}
+        <div class="tMoney">+ <input type="number" id="tGiveM" min="0" step="10" max="${A.money}" value="${trade.giveM}"> M$</div></div>
+      <div><div class="tHead">Du bekommst</div>${listB}
+        <div class="tMoney">+ <input type="number" id="tGetM" min="0" step="10" max="${B.money}" value="${trade.getM}"> M$</div></div>
+    </div>
+    <div class="btns"><button onclick="submitTrade()">Anbieten</button>
+    <button class="sec" onclick="hideModal();trade=null">Abbrechen</button></div>`);
+}
+
+function tradeValue(items, money, forPid){
+  let v = money;
+  items.forEach(idx=>{
+    const f = BOARD[idx];
+    let val = f.price;
+    if(f.t==="p"){
+      const others = groupIdx(f.g).filter(i=>i!==idx);
+      if(others.every(i=>S.owner[i]===forPid)) val *= 2;       // vervollständigt/zerstört ein Set
+      else if(others.some(i=>S.owner[i]===forPid)) val *= 1.3; // baut auf ein Set hin
+    }
+    v += val;
+  });
+  return v;
+}
+
+function tradeDealText(){
+  const A = S.players[trade.a], B = S.players[trade.b];
+  const side = (set, m, who) => {
+    const parts = [...set].map(i=>BOARD[i].n);
+    if(m>0) parts.push(fmt(m));
+    return parts.length ? parts.join(", ") : "nichts";
+  };
+  return `<p style="font-size:13px;line-height:1.7">
+    ${A.token} <b>${A.name}</b> gibt: ${side(trade.give, trade.giveM)}<br>
+    ${B.token} <b>${B.name}</b> gibt: ${side(trade.get, trade.getM)}</p>`;
+}
+
+function submitTrade(){
+  syncTradeMoney();
+  const A = S.players[trade.a], B = S.players[trade.b];
+  trade.giveM = Math.min(trade.giveM, A.money);
+  trade.getM = Math.min(trade.getM, B.money);
+  if(trade.give.size===0 && trade.get.size===0 && trade.giveM===0 && trade.getM===0){
+    renderTrade(); return;
+  }
+  if(B.bot){
+    const incoming = tradeValue([...trade.give], trade.giveM, B.id);
+    const outgoing = tradeValue([...trade.get], trade.getM, B.id);
+    if(incoming >= outgoing*1.1){
+      execTrade();
+    } else {
+      showModal(`<h2>🤖 ${B.name} lehnt ab</h2>${tradeDealText()}
+        <p style="font-size:12px;color:var(--dim)">„Das Angebot ist mir zu schlecht — leg noch was drauf."</p>
+        <div class="btns"><button onclick="renderTrade()">Nachbessern</button>
+        <button class="sec" onclick="hideModal();trade=null">Abbrechen</button></div>`);
+      log(`🤖 ${B.name} lehnt den Handel ab.`);
+    }
+  } else {
+    showModal(`<h2>🤝 Angebot an ${B.token} ${B.name}</h2>${tradeDealText()}
+      <p style="font-size:12px;color:var(--dim)">${B.name}, nimmst du an? (Gerät weitergeben)</p>
+      <div class="btns"><button onclick="execTrade()">✅ Annehmen</button>
+      <button class="sec" onclick="renderTrade()">Zurück</button>
+      <button class="danger" onclick="hideModal();trade=null;log('Handel abgelehnt.')">❌ Ablehnen</button></div>`);
+  }
+}
+
+function execTrade(){
+  const A = S.players[trade.a], B = S.players[trade.b];
+  trade.give.forEach(idx=>{ S.owner[idx] = B.id; });
+  trade.get.forEach(idx=>{ S.owner[idx] = A.id; });
+  A.money += trade.getM - trade.giveM;
+  B.money += trade.giveM - trade.getM;
+  const gave = [...trade.give].map(i=>BOARD[i].n).concat(trade.giveM>0?[fmt(trade.giveM)]:[]).join(", ") || "nichts";
+  const got = [...trade.get].map(i=>BOARD[i].n).concat(trade.getM>0?[fmt(trade.getM)]:[]).join(", ") || "nichts";
+  log(`🤝 Deal! ${A.name} gibt ${gave} und erhält ${got} von ${B.name}.`, "good");
+  showToast(`🤝 Deal: ${A.token} ${A.name} ⇄ ${B.token} ${B.name}`);
+  hideModal();
+  trade = null;
+  updateUI();
 }
 
 /* ================= Modal & Setup ================= */
