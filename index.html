@@ -388,6 +388,40 @@ function newGame(players){
 
 const curP = () => S.players[S.cur];
 
+/* ================= Speichern & Laden ================= */
+const SAVE_KEY = "techMonopoly.v1";
+
+function saveGame(){
+  // Nur stabile Zustände sichern – nie mitten in Animationen/Entscheidungen
+  if(!S || S.busy) return;
+  try{
+    if(S.over){ localStorage.removeItem(SAVE_KEY); return; }
+    const data = {...S, players: S.players.map(p=>{ const q = {...p}; delete q._shown; return q; })};
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  }catch(e){ /* z. B. Private Mode ohne Storage */ }
+}
+
+function loadGame(){
+  try{
+    const raw = localStorage.getItem(SAVE_KEY);
+    if(!raw) return false;
+    const data = JSON.parse(raw);
+    if(!data || !Array.isArray(data.players) || !data.players.length || data.over) return false;
+    S = data;
+    S.busy = false;
+    if(S.phase!=="end") S.phase = "roll";
+    portfolioSel = null;
+    $("#log").innerHTML = "";
+    $("#cardBox").style.display = "none";
+    $("#dice").textContent = "🎲";
+    log("💾 Spielstand wiederhergestellt.", "info");
+    log(`— ${curP().token} ${curP().name} ist dran —`, "info");
+    updateUI();
+    scheduleBot(1200);
+    return true;
+  }catch(e){ return false; }
+}
+
 function log(msg, cls){
   const d = document.createElement("div");
   if(cls) d.className = cls;
@@ -650,6 +684,7 @@ function updateUI(){
   }).join("");
   if(changes.length) playMoneyFx(changes);
   renderPortfolio();
+  saveGame();
   // Aktionen
   const p = curP(), A = $("#actions");
   $("#turnInfo").textContent = S.over ? "" : `${p.token} ${p.name} ist am Zug`;
@@ -1370,8 +1405,10 @@ function showSetup(){
 
 /* ================= Init ================= */
 buildBoard();
-newGame([{name:"Marvin"},{name:"Anna"}]);
-showSetup();
+if(!loadGame()){
+  newGame([{name:"Marvin"},{name:"Anna"}]);
+  showSetup();
+}
 </script>
 </body>
 </html>
