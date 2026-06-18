@@ -799,20 +799,27 @@ function updateUI(){
     html += `<button onclick="endTurn()">Zug beenden ➜</button>`;
   }
   html += `<button class="sec" onclick="openManage()" ${S.busy?"disabled":""}>🏗️ Verwalten</button>`;
-  if(net.mode==="off")
-    html += `<button class="sec" onclick="openTrade()" ${S.busy?"disabled":""}>🤝 Handel</button>`;
+  html += `<button class="sec" onclick="openTrade()" ${S.busy?"disabled":""}>🤝 Handel</button>`;
   if(net.mode!=="guest")
     html += `<button class="sec" onclick="confirmNewGame()">Neu</button>`;
   A.innerHTML = html;
-  applyTurnLock(S.cur);
+  applyTurnLock(controllingSeat());
   if(net.mode==="host") netBroadcast();
 }
 
-// Sperrt Buttons/Modal auf dem Gerät, das NICHT den aktuellen Spieler steuert
-function applyTurnLock(cur){
+// Welcher Spieler-Sitz hat gerade die Kontrolle (für Online-Sperre & Eingaben)?
+function controllingSeat(){
+  if(pendingTradeDecision!==null) return pendingTradeDecision; // Partner nimmt an/ab
+  if(pendingBuy) return pendingBuy.pid;
+  if(pendingCard) return pendingCard.pid;
+  return S ? S.cur : 0;
+}
+
+// Sperrt Buttons/Modal auf dem Gerät, das NICHT den steuernden Spieler bedient
+function applyTurnLock(seat){
   const controlled = net.mode==="off" ? true
-      : net.mode==="host" ? cur!==net.guestSeat
-      : cur===net.guestSeat;
+      : net.mode==="host" ? seat!==net.guestSeat
+      : seat===net.guestSeat;
   $("#actions").classList.toggle("locked", !controlled);
   $("#overlay").classList.toggle("locked", !controlled);
 }
@@ -1416,6 +1423,7 @@ function sellProp(idx){
 
 /* ================= Handel ================= */
 let trade = null;
+let pendingTradeDecision = null; // Spieler-id, der ein Angebot annehmen/ablehnen muss
 
 function tradeable(pid){
   return Object.keys(S.owner).filter(k=>S.owner[k]===pid).map(Number).filter(idx=>{
@@ -1426,18 +1434,25 @@ function tradeable(pid){
 
 function openTrade(){
   if(S.busy || S.over) return;
+  pendingTradeDecision = null;
   const p = curP();
   const partners = S.players.filter(q=>q.alive && q.id!==p.id);
   showModal(`<h2>🤝 Handel – mit wem?</h2>
     <p style="font-size:12px;color:var(--dim);margin-bottom:8px">Firmen sind nur handelbar, solange ihr Branchen-Set unbebaut ist.</p>
     ${partners.map(q=>`<button class="sec" style="width:100%;margin:3px 0;text-align:left"
       onclick="startTrade(${q.id})">${q.token} ${q.name} ${q.bot?"🤖":""} · ${fmt(q.money)} · ${tradeable(q.id).length} handelbare Firmen</button>`).join("")}
-    <div class="btns"><button class="sec" onclick="hideModal()">Abbrechen</button></div>`);
+    <div class="btns"><button class="sec" onclick="cancelTrade()">Abbrechen</button></div>`);
 }
 
 function startTrade(qid){
+  pendingTradeDecision = null;
   trade = {a:S.cur, b:qid, give:new Set(), get:new Set(), giveM:0, getM:0};
   renderTrade();
+}
+
+function cancelTrade(){
+  trade = null; pendingTradeDecision = null;
+  hideModal();
 }
 
 function syncTradeMoney(){
@@ -1462,6 +1477,7 @@ function tradeItemRow(idx, which, set){
 }
 
 function renderTrade(){
+  pendingTradeDecision = null; // zurück im Bearbeiten-Modus → Anbieter steuert
   const A = S.players[trade.a], B = S.players[trade.b];
   const listA = tradeable(A.id).map(i=>tradeItemRow(i,"give",trade.give)).join("")
     || `<div style="color:var(--dim);font-size:11px;padding:4px 0">keine handelbaren Firmen</div>`;
@@ -1475,7 +1491,7 @@ function renderTrade(){
         <div class="tMoney">+ <input type="number" id="tGetM" min="0" step="10" max="${B.money}" value="${trade.getM}"> M$</div></div>
     </div>
     <div class="btns"><button onclick="submitTrade()">Anbieten</button>
-    <button class="sec" onclick="hideModal();trade=null">Abbrechen</button></div>`);
+    <button class="sec" onclick="cancelTrade()">Abbrechen</button></div>`);
 }
 
 function tradeValue(items, money, forPid){
@@ -1522,16 +1538,24 @@ function submitTrade(){
       showModal(`<h2>🤖 ${B.name} lehnt ab</h2>${tradeDealText()}
         <p style="font-size:12px;color:var(--dim)">„Das Angebot ist mir zu schlecht — leg noch was drauf."</p>
         <div class="btns"><button onclick="renderTrade()">Nachbessern</button>
-        <button class="sec" onclick="hideModal();trade=null">Abbrechen</button></div>`);
+        <button class="sec" onclick="cancelTrade()">Abbrechen</button></div>`);
       log(`🤖 ${B.name} lehnt den Handel ab.`);
     }
   } else {
+    // Online: Kontrolle wechselt zum Partner, der annimmt/ablehnt
+    pendingTradeDecision = B.id;
+    const handover = net.mode==="off" ? " (Gerät weitergeben)" : "";
     showModal(`<h2>🤝 Angebot an ${B.token} ${B.name}</h2>${tradeDealText()}
-      <p style="font-size:12px;color:var(--dim)">${B.name}, nimmst du an? (Gerät weitergeben)</p>
+      <p style="font-size:12px;color:var(--dim)">${B.name}, nimmst du an?${handover}</p>
       <div class="btns"><button onclick="execTrade()">✅ Annehmen</button>
       <button class="sec" onclick="renderTrade()">Zurück</button>
-      <button class="danger" onclick="hideModal();trade=null;log('Handel abgelehnt.')">❌ Ablehnen</button></div>`);
+      <button class="danger" onclick="rejectTrade()">❌ Ablehnen</button></div>`);
   }
+}
+
+function rejectTrade(){
+  log("Handel abgelehnt.");
+  cancelTrade();
 }
 
 function execTrade(){
@@ -1545,13 +1569,20 @@ function execTrade(){
   log(`🤝 Deal! ${A.name} gibt ${gave} und erhält ${got} von ${B.name}.`, "good");
   showToast(`🤝 Deal: ${A.token} ${A.name} ⇄ ${B.token} ${B.name}`);
   hideModal();
-  trade = null;
+  trade = null; pendingTradeDecision = null;
   updateUI();
 }
 
 /* ================= Modal & Setup ================= */
-function showModal(html){ $("#modal").innerHTML = html; $("#overlay").classList.add("show"); }
-function hideModal(){ $("#overlay").classList.remove("show"); }
+function showModal(html){
+  $("#modal").innerHTML = html; $("#overlay").classList.add("show");
+  applyTurnLock(controllingSeat());
+  if(net.mode==="host") netBroadcast();
+}
+function hideModal(){
+  $("#overlay").classList.remove("show");
+  if(net.mode==="host") netBroadcast();
+}
 
 function confirmNewGame(){
   showModal(`<h2>Spiel neu starten?</h2><p style="font-size:13px">Der aktuelle Spielstand geht verloren.</p>
@@ -1706,6 +1737,7 @@ function captureSnapshot(){
   return {
     t:"sync",
     cur: S ? S.cur : 0,
+    ctrl: controllingSeat(),
     players: $("#players").innerHTML,
     actions: $("#actions").innerHTML,
     portfolio: $("#portfolio").innerHTML,
@@ -1756,7 +1788,7 @@ function applySnapshot(s){
       requestAnimationFrame(()=>wf.classList.add("in"));
     } else { $("#winCard").innerHTML = s.win; deferClicks($("#winCard")); }
   } else if(wf.classList.contains("show")) closeWin();
-  applyTurnLock(s.cur);
+  applyTurnLock(s.ctrl ?? s.cur);
 }
 
 // --- Host starten ---
@@ -1780,14 +1812,15 @@ function hostOnData(d){
     net.guestName = d.name || "Gast";
     if(net.onGuestJoin) net.onGuestJoin(net.guestName);
   } else if(d.t==="act"){
-    runGuestAction(d.code);
+    runGuestAction(d.code, d.inputs);
   }
 }
-// Aktion vom Gast: nur erlauben, wenn der Gast-Spieler gerade dran ist
-function runGuestAction(code){
-  const actor = pendingBuy ? pendingBuy.pid : pendingCard ? pendingCard.pid : (S? S.cur : -1);
+// Aktion vom Gast: nur erlauben, wenn der Gast-Spieler die Kontrolle hat
+function runGuestAction(code, inputs){
+  // Eingabewerte des Gasts (z. B. Handels-Geldbeträge) ins Host-DOM übernehmen
+  if(inputs){ for(const id in inputs){ const el = document.getElementById(id); if(el) el.value = inputs[id]; } }
   const allowedAlways = /^(selectPortfolio|openManage|renderManage|hideModal|buildHouse|sellHouse|sellProp)\b/;
-  const isOwn = actor===net.guestSeat;
+  const isOwn = controllingSeat()===net.guestSeat;
   if(!isOwn && !allowedAlways.test(code)) return;        // nicht dran → ignorieren
   if(/^(showSetup|confirmNewGame|newGame|closeWin)\b/.test(code)) return; // Host-only
   try{ (0,eval)(code); }catch(e){}
@@ -1822,7 +1855,10 @@ document.addEventListener("click", ev=>{
   if($("#actions").classList.contains("locked") && $("#actions").contains(el)) return;
   if($("#overlay").classList.contains("locked") && $("#modal").contains(el)) return;
   ev.preventDefault();
-  if(net.conn && net.conn.open) net.conn.send({t:"act", code: el.getAttribute("data-act")});
+  // Eingabewerte aus dem Modal mitsenden (z. B. Handels-Geldbeträge)
+  const inputs = {};
+  $("#modal").querySelectorAll("input[id]").forEach(inp=>{ inputs[inp.id] = inp.value; });
+  if(net.conn && net.conn.open) net.conn.send({t:"act", code: el.getAttribute("data-act"), inputs});
 }, true);
 
 /* ================= Init ================= */
