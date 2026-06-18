@@ -245,6 +245,62 @@
   }
   .setupRow{display:flex; align-items:center; gap:10px; margin-bottom:10px;}
   .setupRow .emoji{font-size:22px;}
+  /* ---------- Sieg-Show ---------- */
+  @keyframes shake{
+    0%,100%{transform:translate(0,0);} 10%{transform:translate(-6px,3px);}
+    20%{transform:translate(7px,-4px);} 30%{transform:translate(-5px,5px);}
+    40%{transform:translate(6px,2px);} 50%{transform:translate(-4px,-5px);}
+    60%{transform:translate(5px,4px);} 70%{transform:translate(-6px,-2px);}
+    80%{transform:translate(4px,5px);} 90%{transform:translate(-3px,-3px);}
+  }
+  body.shake{animation:shake .6s ease-in-out;}
+  #winFx{position:fixed; inset:0; z-index:400; pointer-events:none; display:none;}
+  #winFx.show{display:block;}
+  #winCanvas{position:absolute; inset:0; width:100%; height:100%;}
+  #winCard{
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) scale(.4);
+    width:min(92vw,440px); padding:30px 28px 26px; text-align:center; opacity:0;
+    background:
+      radial-gradient(ellipse at top, rgba(240,200,80,.18), transparent 70%),
+      linear-gradient(165deg,#1b2333,#11161f);
+    border:1px solid rgba(240,200,80,.45); border-radius:20px;
+    box-shadow:0 0 90px rgba(240,200,80,.35), 0 30px 70px rgba(0,0,0,.6);
+    pointer-events:auto;
+  }
+  #winFx.in #winCard{animation:winPop .7s cubic-bezier(.2,1.4,.4,1) forwards;}
+  @keyframes winPop{to{transform:translate(-50%,-50%) scale(1); opacity:1;}}
+  #winCard .crown{
+    font-size:74px; line-height:1; display:inline-block;
+    filter:drop-shadow(0 0 22px rgba(240,200,80,.75));
+    animation:crownBob 2.4s ease-in-out infinite;
+  }
+  @keyframes crownBob{0%,100%{transform:translateY(0) rotate(-4deg);}50%{transform:translateY(-9px) rotate(4deg);}}
+  #winCard .wTitle{
+    font-size:13px; letter-spacing:5px; text-transform:uppercase; font-weight:800;
+    color:#f0c850; margin:12px 0 4px;
+  }
+  #winCard .wName{
+    font-size:34px; font-weight:900; line-height:1.1; margin-bottom:3px;
+    background:linear-gradient(100deg,#f0c850 0%,#fff7d6 25%,#f0c850 50%,#fff7d6 75%,#f0c850 100%);
+    background-size:220% auto; -webkit-background-clip:text; background-clip:text; color:transparent;
+    animation:shine 2.6s linear infinite;
+  }
+  @keyframes shine{to{background-position:220% center;}}
+  #winCard .wSub{font-size:13px; color:var(--dim); margin-bottom:16px;}
+  #winCard .wSub b{color:var(--good); font-variant-numeric:tabular-nums;}
+  .wRank{
+    display:flex; align-items:center; gap:9px; font-size:13px; text-align:left;
+    padding:7px 11px; border-radius:9px; margin:5px 0; background:rgba(255,255,255,.035);
+    border:1px solid var(--border); opacity:0; transform:translateX(-14px);
+    animation:rankIn .45s ease-out forwards;
+  }
+  .wRank.first{border-color:rgba(240,200,80,.55); background:rgba(240,200,80,.09);}
+  @keyframes rankIn{to{opacity:1; transform:translateX(0);}}
+  .wRank .pos{font-size:16px; width:24px; text-align:center;}
+  .wRank .rmoney{margin-left:auto; font-weight:800; font-variant-numeric:tabular-nums;}
+  .wRank .rdead{margin-left:auto; font-size:11px; color:var(--bad);}
+  #winCard .wBtns{display:flex; gap:8px; justify-content:center; margin-top:18px;
+    opacity:0; animation:rankIn .5s ease-out forwards;}
 </style>
 </head>
 <body>
@@ -263,6 +319,7 @@
 
 <div id="overlay"><div id="modal"></div></div>
 <div id="fx"></div>
+<div id="winFx"><canvas id="winCanvas"></canvas><div id="winCard"></div></div>
 
 <script>
 "use strict";
@@ -378,6 +435,7 @@ function newGame(players){
     over:false
   };
   portfolioSel = null;
+  closeWin();
   $("#log").innerHTML = "";
   $("#cardBox").style.display = "none";
   $("#dice").textContent = "🎲";
@@ -976,12 +1034,106 @@ function bankrupt(p, creditor, done){
   if(alive.length===1){
     S.over = true;
     updateUI();
-    showModal(`<h2>🏆 ${alive[0].token} ${alive[0].name} gewinnt!</h2>
-      <p style="font-size:14px;margin-top:8px">Alle Konkurrenten sind insolvent. Das Tech-Imperium gehört dir – Endvermögen: <b>${fmt(alive[0].money)}</b>.</p>
-      <div class="btns"><button onclick="hideModal();showSetup()">Neues Spiel</button></div>`);
+    celebrateWin(alive[0]);
     return;
   }
   updateUI(); done();
+}
+
+/* ================= Sieg-Show ================= */
+let winRAF = null;
+function celebrateWin(winner){
+  const wf = $("#winFx"), cv = $("#winCanvas"), ctx = cv.getContext("2d");
+  const W = cv.width = innerWidth, H = cv.height = innerHeight;
+  wf.classList.add("show");
+
+  // Endabrechnung nach Vermögen (Lebende vor Ausgeschiedenen, dann Geld)
+  const ranking = [...S.players].sort((a,b)=>
+    (b.alive-a.alive) || (b.money-a.money));
+  const medals = ["🥇","🥈","🥉","4️⃣"];
+
+  // ----- Partikel -----
+  const colors = ["#f0c850","#58a6ff","#f778ba","#3fb950","#bc8cff","#ff6b6b","#4dd0e1","#fff"];
+  const money = ["💵","💰","💸","🤑","💎"];
+  const parts = [];
+  function burst(n, opt){
+    for(let i=0;i<n;i++){
+      const money$ = Math.random()<(opt.moneyRatio??0.28);
+      parts.push({
+        x: opt.x ?? Math.random()*W,
+        y: opt.y ?? -20 - Math.random()*H*0.4,
+        vx: (opt.vx ?? 0) + (Math.random()-0.5)*(opt.spread??6),
+        vy: (opt.vy ?? 0) + (Math.random()*2),
+        g: 0.12 + Math.random()*0.12,
+        rot: Math.random()*6.28, vr:(Math.random()-0.5)*0.3,
+        size: money$ ? 18+Math.random()*12 : 6+Math.random()*7,
+        color: colors[(Math.random()*colors.length)|0],
+        emoji: money$ ? money[(Math.random()*money.length)|0] : null,
+        wob: Math.random()*6.28, life: 1
+      });
+    }
+  }
+  // Zwei seitliche Kanonen + Dauer-Regen von oben
+  burst(90, {x:0, y:H*0.78, vx:9, vy:-15, spread:7, moneyRatio:.2});
+  burst(90, {x:W, y:H*0.78, vx:-9, vy:-15, spread:7, moneyRatio:.2});
+  burst(70, {moneyRatio:.5});
+  let rainLeft = 280; // weitere Partikel über die Zeit
+  document.body.classList.add("shake");
+  setTimeout(()=>document.body.classList.remove("shake"), 600);
+
+  function frame(){
+    ctx.clearRect(0,0,W,H);
+    if(rainLeft>0){ burst(3, {y:-20, moneyRatio:.45, spread:3}); rainLeft-=3; }
+    for(let i=parts.length-1;i>=0;i--){
+      const p = parts[i];
+      p.vy += p.g; p.wob += 0.1;
+      p.x += p.vx + Math.sin(p.wob)*0.6; p.y += p.vy; p.rot += p.vr;
+      if(p.y > H+40){ parts.splice(i,1); continue; }
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot);
+      if(p.emoji){ ctx.font = p.size+"px serif"; ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillText(p.emoji,0,0); }
+      else { ctx.fillStyle = p.color; ctx.fillRect(-p.size/2,-p.size/2,p.size,p.size*0.62); }
+      ctx.restore();
+    }
+    winRAF = requestAnimationFrame(frame);
+  }
+  frame();
+
+  // ----- Sieger-Karte gestaffelt aufbauen -----
+  const card = $("#winCard");
+  card.innerHTML = `
+    <div class="crown">${winner.token}</div>
+    <div class="wTitle">🏆 Sieger 🏆</div>
+    <div class="wName">${winner.name}</div>
+    <div class="wSub">Tech-Imperium erobert · Endvermögen <b>${fmt(winner.money)}</b></div>
+    <div id="wRanks"></div>
+    <div class="wBtns" style="animation-delay:${0.35+ranking.length*0.18}s">
+      <button onclick="closeWin();showSetup()">🚀 Neues Spiel</button>
+      <button class="sec" onclick="closeWin()">Brett ansehen</button>
+    </div>`;
+  requestAnimationFrame(()=>wf.classList.add("in"));
+  const rk = $("#wRanks");
+  ranking.forEach((p,i)=>{
+    const row = document.createElement("div");
+    row.className = "wRank" + (i===0?" first":"");
+    row.style.animationDelay = (0.35 + i*0.18)+"s";
+    row.innerHTML = `<span class="pos">${medals[i]||""}</span>
+      <span>${p.token} ${p.name}${p.bot?" 🤖":""}</span>
+      ${p.alive ? `<span class="rmoney">${fmt(p.money)}</span>`
+                : `<span class="rdead">💀 insolvent</span>`}`;
+    rk.appendChild(row);
+  });
+
+  // Konfetti nach ~9s ausklingen lassen (Karte bleibt)
+  clearTimeout(celebrateWin._stop);
+  celebrateWin._stop = setTimeout(()=>{ rainLeft = 0; }, 8500);
+}
+
+function closeWin(){
+  const wf = $("#winFx");
+  wf.classList.remove("show","in");
+  if(winRAF) cancelAnimationFrame(winRAF);
+  const ctx = $("#winCanvas").getContext("2d");
+  ctx.clearRect(0,0,$("#winCanvas").width,$("#winCanvas").height);
 }
 
 /* ================= Karten ================= */
