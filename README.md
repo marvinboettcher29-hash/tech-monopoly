@@ -8,6 +8,7 @@ Ein Monopoly-Klon für den Browser — statt Straßen kauft man Tech-Firmen: von
 
 - 🎲 Komplette Monopoly-Mechanik: Würfeln, Pasch, Mieten mit Monopol-Verdopplung, Bauen (Büros & Campus), Insolvenz
 - 🤖 2–4 Spieler im Hot-Seat, jeder Slot wahlweise Mensch oder Computer-Gegner
+- 🌐 Online zu zweit über zwei Geräte: ein Gerät hostet und teilt einen 4-stelligen Code, das andere tritt bei (Peer-to-Peer, kein Server)
 - 📰 Tech-News- und 💰 Venture-Capital-Karten (Crypto-Crash, Bug-Bounty, DSGVO-Strafe …)
 - 🔒 Serverraum statt Gefängnis, 🔥 Shitstorm statt „Gehe ins Gefängnis"
 - 📈 Aktien-Depot pro Spieler mit Tickern, Sparklines und Dividenden-Übersicht

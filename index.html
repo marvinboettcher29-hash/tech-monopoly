@@ -245,6 +245,30 @@
   }
   .setupRow{display:flex; align-items:center; gap:10px; margin-bottom:10px;}
   .setupRow .emoji{font-size:22px;}
+  /* ---------- Online / Lobby ---------- */
+  #netStatus{
+    position:fixed; top:10px; right:14px; z-index:60; display:none;
+    align-items:center; gap:7px; font-size:12px; font-weight:600;
+    background:rgba(13,17,23,.85); border:1px solid var(--border); border-radius:999px;
+    padding:6px 13px; backdrop-filter:blur(6px);
+  }
+  #netStatus.show{display:flex;}
+  #netStatus .dot{width:8px; height:8px; border-radius:50%; background:var(--dim);}
+  #netStatus.on .dot{background:var(--good); box-shadow:0 0 8px var(--good);}
+  #netStatus.off .dot{background:var(--bad);}
+  .lobbyTabs{display:flex; gap:8px; margin-bottom:14px;}
+  .lobbyTabs button{flex:1;}
+  .codeBox{
+    font-family:ui-monospace,Menlo,monospace; font-size:34px; font-weight:800; letter-spacing:8px;
+    text-align:center; color:var(--accent); background:var(--cell); border:1px dashed var(--accent);
+    border-radius:10px; padding:14px; margin:10px 0; user-select:all;
+  }
+  .netHint{font-size:12px; color:var(--dim); line-height:1.5; margin:8px 0;}
+  .waitDots::after{content:"…"; animation:wd 1.4s steps(4) infinite; }
+  @keyframes wd{0%{content:"";}25%{content:".";}50%{content:"..";}75%{content:"...";}}
+  #actions.locked{opacity:.4; pointer-events:none;}
+  #overlay.locked #modal{pointer-events:none; filter:grayscale(.4) brightness(.78);}
+  .turnWait{color:var(--dim); font-size:13px; align-self:center;}
   /* ---------- Sieg-Show ---------- */
   @keyframes shake{
     0%,100%{transform:translate(0,0);} 10%{transform:translate(-6px,3px);}
@@ -302,6 +326,7 @@
   #winCard .wBtns{display:flex; gap:8px; justify-content:center; margin-top:18px;
     opacity:0; animation:rankIn .5s ease-out forwards;}
 </style>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
 
@@ -320,6 +345,7 @@
 <div id="overlay"><div id="modal"></div></div>
 <div id="fx"></div>
 <div id="winFx"><canvas id="winCanvas"></canvas><div id="winCard"></div></div>
+<div id="netStatus"><span class="dot"></span><span id="netStatusTxt"></span></div>
 
 <script>
 "use strict";
@@ -423,6 +449,10 @@ function shuffle(a){
   return a;
 }
 
+/* Online-Status: off = lokal/Einzelgerät, host = führt das Spiel, guest = spiegelt */
+let net = { mode:"off", peer:null, conn:null, guestSeat:1, guestName:null };
+const isGuest = () => net.mode==="guest";
+
 function newGame(players){
   S = {
     players: players.map((pl,i)=>({
@@ -435,6 +465,7 @@ function newGame(players){
     over:false
   };
   portfolioSel = null;
+  pendingBuy = null; pendingCard = null;
   closeWin();
   $("#log").innerHTML = "";
   $("#cardBox").style.display = "none";
@@ -451,7 +482,7 @@ const SAVE_KEY = "techMonopoly.v1";
 
 function saveGame(){
   // Nur stabile Zustände sichern – nie mitten in Animationen/Entscheidungen
-  if(!S || S.busy) return;
+  if(!S || S.busy || net.mode!=="off") return; // online: kein lokaler Speicherstand
   try{
     if(S.over){ localStorage.removeItem(SAVE_KEY); return; }
     const data = {...S, players: S.players.map(p=>{ const q = {...p}; delete q._shown; return q; })};
@@ -581,7 +612,8 @@ function showToast(html, dur=2800){
   t.innerHTML = html;
   t.classList.add("show");
   clearTimeout(t._tm);
-  t._tm = setTimeout(()=>t.classList.remove("show"), dur);
+  t._tm = setTimeout(()=>{ t.classList.remove("show"); if(net.mode==="host") netBroadcast(); }, dur);
+  if(net.mode==="host") netBroadcast();
 }
 
 /* ================= Geld-Effekte ================= */
@@ -767,9 +799,22 @@ function updateUI(){
     html += `<button onclick="endTurn()">Zug beenden ➜</button>`;
   }
   html += `<button class="sec" onclick="openManage()" ${S.busy?"disabled":""}>🏗️ Verwalten</button>`;
-  html += `<button class="sec" onclick="openTrade()" ${S.busy?"disabled":""}>🤝 Handel</button>`;
-  html += `<button class="sec" onclick="confirmNewGame()">Neu</button>`;
+  if(net.mode==="off")
+    html += `<button class="sec" onclick="openTrade()" ${S.busy?"disabled":""}>🤝 Handel</button>`;
+  if(net.mode!=="guest")
+    html += `<button class="sec" onclick="confirmNewGame()">Neu</button>`;
   A.innerHTML = html;
+  applyTurnLock(S.cur);
+  if(net.mode==="host") netBroadcast();
+}
+
+// Sperrt Buttons/Modal auf dem Gerät, das NICHT den aktuellen Spieler steuert
+function applyTurnLock(cur){
+  const controlled = net.mode==="off" ? true
+      : net.mode==="host" ? cur!==net.guestSeat
+      : cur===net.guestSeat;
+  $("#actions").classList.toggle("locked", !controlled);
+  $("#overlay").classList.toggle("locked", !controlled);
 }
 
 /* ================= Würfeln & Bewegung ================= */
@@ -784,8 +829,10 @@ function animateDice(d1,d2,cb){
     } else {
       clearInterval(iv);
       $("#dice").textContent = DICE_FACES[d1]+DICE_FACES[d2];
+      if(net.mode==="host") netBroadcast();
       cb();
     }
+    if(net.mode==="host") netBroadcast();
   },70);
 }
 
@@ -828,6 +875,7 @@ function finishMove(pasch){
 
 /* ================= Computer-Gegner ================= */
 function scheduleBot(delay=900){
+  if(isGuest()) return;               // Bots laufen nur auf dem Host
   if(!S || S.over || !curP().bot) return;
   const s = S;
   setTimeout(()=>{
@@ -936,22 +984,28 @@ function offerBuy(p, idx, done){
   }
   const kind = f.t==="p" ? `<span class="grpColor" style="background:${GROUP_COLORS[f.g]}"></span> ${GROUP_NAMES[f.g]}`
              : f.t==="isp" ? "📡 Netz-Infrastruktur" : "⚡ Versorger";
+  pendingBuy = {pid:p.id, idx, done};
   showModal(`
     <h2>${f.n} kaufen?</h2>
     <div style="font-size:13px;color:var(--dim)">${kind}</div>
     <p style="margin-top:10px;font-size:14px">Preis: <b>${fmt(f.price)}</b><br>
     Dein Konto: ${fmt(p.money)}</p>
     <div class="btns">
-      <button id="mYes">Kaufen für ${fmt(f.price)}</button>
-      <button class="sec" id="mNo">Ablehnen</button>
+      <button onclick="buyDecide(true)">Kaufen für ${fmt(f.price)}</button>
+      <button class="sec" onclick="buyDecide(false)">Ablehnen</button>
     </div>`);
-  $("#mYes").onclick = ()=>{
+}
+let pendingBuy = null;
+function buyDecide(yes){
+  if(!pendingBuy) return;
+  const {pid, idx, done} = pendingBuy; pendingBuy = null;
+  const p = S.players[pid], f = BOARD[idx];
+  if(yes){
     p.money -= f.price;
     S.owner[idx] = p.id;
     log(`${p.name} kauft ${f.n} für ${fmt(f.price)}.`, "good");
-    hideModal(); updateUI(); done();
-  };
-  $("#mNo").onclick = ()=>{ hideModal(); done(); };
+  }
+  hideModal(); updateUI(); done();
 }
 
 function calcRent(idx){
@@ -1042,17 +1096,9 @@ function bankrupt(p, creditor, done){
 
 /* ================= Sieg-Show ================= */
 let winRAF = null;
-function celebrateWin(winner){
-  const wf = $("#winFx"), cv = $("#winCanvas"), ctx = cv.getContext("2d");
+function runConfetti(){
+  const cv = $("#winCanvas"), ctx = cv.getContext("2d");
   const W = cv.width = innerWidth, H = cv.height = innerHeight;
-  wf.classList.add("show");
-
-  // Endabrechnung nach Vermögen (Lebende vor Ausgeschiedenen, dann Geld)
-  const ranking = [...S.players].sort((a,b)=>
-    (b.alive-a.alive) || (b.money-a.money));
-  const medals = ["🥇","🥈","🥉","4️⃣"];
-
-  // ----- Partikel -----
   const colors = ["#f0c850","#58a6ff","#f778ba","#3fb950","#bc8cff","#ff6b6b","#4dd0e1","#fff"];
   const money = ["💵","💰","💸","🤑","💎"];
   const parts = [];
@@ -1069,18 +1115,17 @@ function celebrateWin(winner){
         size: money$ ? 18+Math.random()*12 : 6+Math.random()*7,
         color: colors[(Math.random()*colors.length)|0],
         emoji: money$ ? money[(Math.random()*money.length)|0] : null,
-        wob: Math.random()*6.28, life: 1
+        wob: Math.random()*6.28
       });
     }
   }
-  // Zwei seitliche Kanonen + Dauer-Regen von oben
   burst(90, {x:0, y:H*0.78, vx:9, vy:-15, spread:7, moneyRatio:.2});
   burst(90, {x:W, y:H*0.78, vx:-9, vy:-15, spread:7, moneyRatio:.2});
   burst(70, {moneyRatio:.5});
-  let rainLeft = 280; // weitere Partikel über die Zeit
+  let rainLeft = 280;
   document.body.classList.add("shake");
   setTimeout(()=>document.body.classList.remove("shake"), 600);
-
+  if(winRAF) cancelAnimationFrame(winRAF);
   function frame(){
     ctx.clearRect(0,0,W,H);
     if(rainLeft>0){ burst(3, {y:-20, moneyRatio:.45, spread:3}); rainLeft-=3; }
@@ -1097,43 +1142,44 @@ function celebrateWin(winner){
     winRAF = requestAnimationFrame(frame);
   }
   frame();
+  clearTimeout(runConfetti._stop);
+  runConfetti._stop = setTimeout(()=>{ rainLeft = 0; }, 8500);
+}
 
-  // ----- Sieger-Karte gestaffelt aufbauen -----
-  const card = $("#winCard");
-  card.innerHTML = `
+function celebrateWin(winner){
+  const wf = $("#winFx");
+  wf.classList.add("show");
+  runConfetti();
+  const ranking = [...S.players].sort((a,b)=>(b.alive-a.alive) || (b.money-a.money));
+  const medals = ["🥇","🥈","🥉","4️⃣"];
+  const isHost = net.mode==="host";
+  const ranksHtml = ranking.map((p,i)=>
+    `<div class="wRank${i===0?" first":""}" style="animation-delay:${0.35+i*0.18}s">
+      <span class="pos">${medals[i]||""}</span>
+      <span>${p.token} ${p.name}${p.bot?" 🤖":""}</span>
+      ${p.alive ? `<span class="rmoney">${fmt(p.money)}</span>`
+                : `<span class="rdead">💀 insolvent</span>`}</div>`).join("");
+  $("#winCard").innerHTML = `
     <div class="crown">${winner.token}</div>
     <div class="wTitle">🏆 Sieger 🏆</div>
     <div class="wName">${winner.name}</div>
     <div class="wSub">Tech-Imperium erobert · Endvermögen <b>${fmt(winner.money)}</b></div>
-    <div id="wRanks"></div>
+    <div id="wRanks">${ranksHtml}</div>
     <div class="wBtns" style="animation-delay:${0.35+ranking.length*0.18}s">
-      <button onclick="closeWin();showSetup()">🚀 Neues Spiel</button>
-      <button class="sec" onclick="closeWin()">Brett ansehen</button>
+      ${net.mode==="guest" ? `<button class="sec" onclick="closeWin()">Brett ansehen</button>`
+        : `<button onclick="closeWin();showSetup()">🚀 Neues Spiel</button>
+           <button class="sec" onclick="closeWin()">Brett ansehen</button>`}
     </div>`;
   requestAnimationFrame(()=>wf.classList.add("in"));
-  const rk = $("#wRanks");
-  ranking.forEach((p,i)=>{
-    const row = document.createElement("div");
-    row.className = "wRank" + (i===0?" first":"");
-    row.style.animationDelay = (0.35 + i*0.18)+"s";
-    row.innerHTML = `<span class="pos">${medals[i]||""}</span>
-      <span>${p.token} ${p.name}${p.bot?" 🤖":""}</span>
-      ${p.alive ? `<span class="rmoney">${fmt(p.money)}</span>`
-                : `<span class="rdead">💀 insolvent</span>`}`;
-    rk.appendChild(row);
-  });
-
-  // Konfetti nach ~9s ausklingen lassen (Karte bleibt)
-  clearTimeout(celebrateWin._stop);
-  celebrateWin._stop = setTimeout(()=>{ rainLeft = 0; }, 8500);
+  if(isHost) netBroadcast();
 }
 
 function closeWin(){
   const wf = $("#winFx");
   wf.classList.remove("show","in");
-  if(winRAF) cancelAnimationFrame(winRAF);
-  const ctx = $("#winCanvas").getContext("2d");
-  ctx.clearRect(0,0,$("#winCanvas").width,$("#winCanvas").height);
+  if(winRAF){ cancelAnimationFrame(winRAF); winRAF = null; }
+  const cv = $("#winCanvas");
+  cv.getContext("2d").clearRect(0,0,cv.width,cv.height);
 }
 
 /* ================= Karten ================= */
@@ -1160,19 +1206,30 @@ function drawCard(p, deckName, done){
         </div>
       </div>
     </div>
-    <div class="btns" style="justify-content:center"><button id="mOk" disabled>OK</button></div>`);
-  const el = $("#gameCard"), ok = $("#mOk");
+    <div class="btns" style="justify-content:center"><button id="mOk" onclick="cardConfirm()" disabled>OK</button></div>`);
+  const el = $("#gameCard");
   if(p.bot){
-    setTimeout(()=>el.classList.add("flipped"), 750);
-    setTimeout(()=>{ hideModal(); applyCard(p, card, done); }, 2700);
+    setTimeout(()=>{ el.classList.add("flipped"); if(net.mode==="host") netBroadcast(); }, 750);
+    pendingCard = {pid:p.id, card, done};
+    setTimeout(()=>cardConfirm(), 2700);
   } else {
-    el.onclick = ()=>{
-      if(el.classList.contains("flipped")) return;
-      el.classList.add("flipped");
-      ok.disabled = false;
-    };
-    ok.onclick = ()=>{ hideModal(); applyCard(p, card, done); };
+    el.setAttribute("onclick", "cardFlip()");
+    pendingCard = {pid:p.id, card, done};
   }
+}
+let pendingCard = null;
+function cardFlip(){
+  const el = $("#gameCard");
+  if(!el || el.classList.contains("flipped")) return;
+  el.classList.add("flipped");
+  const ok = $("#mOk"); if(ok) ok.disabled = false;
+  if(net.mode==="host") netBroadcast();
+}
+function cardConfirm(){
+  if(!pendingCard) return;
+  const {pid, card, done} = pendingCard; pendingCard = null;
+  hideModal();
+  applyCard(S.players[pid], card, done);
 }
 
 function applyCard(p, c, done){
@@ -1513,12 +1570,17 @@ function showSetup(){
     {bot:true,  name:botNames[3]},
   ];
   showModal(`<h2>💻 Neues Tech-Monopoly</h2>
-    <p style="font-size:13px;color:var(--dim);margin-bottom:12px">2–4 Spieler · jeder Slot als 🧑 Mensch oder 🤖 Computer · Startkapital: ${fmt(1500)}.</p>
+    <p style="font-size:13px;color:var(--dim);margin-bottom:12px">Auf einem Gerät (Hot-Seat) oder online zu zweit über zwei Geräte.</p>
+    <div class="lobbyTabs">
+      <button class="sec" onclick="showHostScreen()">🌐 Online hosten</button>
+      <button class="sec" onclick="showJoinScreen()">🔗 Online beitreten</button>
+    </div>
+    <div style="font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:1px;margin:6px 0 8px">— oder lokal —</div>
     <div class="setupRow"><span style="font-size:13px">Spieler:</span>
       <button class="sec" id="cnt2">2</button><button class="sec" id="cnt3">3</button><button class="sec" id="cnt4">4</button>
     </div>
     <div id="nameRows"></div>
-    <div class="btns"><button id="startBtn">Spiel starten 🚀</button></div>`);
+    <div class="btns"><button id="startBtn">🎮 Lokal starten</button></div>`);
   const saveNames = ()=>{
     for(let i=0;i<count;i++){
       const inp = $("#pn"+i);
@@ -1550,10 +1612,218 @@ function showSetup(){
   renderNames();
   $("#startBtn").onclick = ()=>{
     saveNames();
+    netReset();
     hideModal();
     newGame(slots.slice(0,count).map(s=>({name:s.name, bot:s.bot})));
   };
 }
+
+function netReset(){
+  try{ if(net.conn) net.conn.close(); if(net.peer) net.peer.destroy(); }catch(e){}
+  net = { mode:"off", peer:null, conn:null, guestSeat:1, guestName:null };
+  $("#netStatus").className = "";
+}
+
+function showHostScreen(){
+  netReset();
+  showModal(`<h2>🌐 Online hosten</h2>
+    <div class="setupRow"><span class="emoji">${TOKENS[0]}</span>
+      <input type="text" id="hostName" value="Marvin" maxlength="14" placeholder="Dein Name"></div>
+    <div id="hostBody">
+      <p class="netHint">Erzeuge einen Raum und gib den Code an deinen Mitspieler weiter.</p>
+      <div class="btns"><button id="hostGo">Raum erstellen</button>
+        <button class="sec" onclick="netReset();showSetup()">Zurück</button></div>
+    </div>`);
+  $("#hostGo").onclick = ()=>{
+    const name = ($("#hostName").value.trim() || "Host");
+    $("#hostBody").innerHTML = `<p class="netHint">Warte auf Mitspieler <span class="waitDots"></span></p>
+      <p class="netHint">Verbindung wird vorbereitet…</p>`;
+    hostStart(name, (code)=>{
+      $("#hostBody").innerHTML = `
+        <p class="netHint">Dein Mitspieler öffnet die gleiche Seite, tippt <b>Online beitreten</b> und gibt diesen Code ein:</p>
+        <div class="codeBox">${code}</div>
+        <p class="netHint" id="hostWait">Warte auf Beitritt <span class="waitDots"></span></p>
+        <div class="btns"><button id="hostStartBtn" disabled>Spiel starten 🚀</button>
+          <button class="sec" onclick="netReset();showSetup()">Abbrechen</button></div>`;
+      $("#hostStartBtn").onclick = ()=>{
+        hideModal();
+        newGame([{name}, {name: net.guestName || "Gast"}]);
+        netBroadcast();
+      };
+      net.onGuestJoin = (gname)=>{
+        const w = $("#hostWait"); if(w) w.innerHTML = `✅ <b>${gname}</b> ist beigetreten!`;
+        const b = $("#hostStartBtn"); if(b) b.disabled = false;
+      };
+    });
+  };
+}
+
+function showJoinScreen(){
+  netReset();
+  showModal(`<h2>🔗 Online beitreten</h2>
+    <div class="setupRow"><span class="emoji">${TOKENS[1]}</span>
+      <input type="text" id="joinName" value="Anna" maxlength="14" placeholder="Dein Name"></div>
+    <div class="setupRow"><span style="font-size:13px">Code:</span>
+      <input type="text" id="joinCode" maxlength="4" placeholder="z. B. K7Q2"
+        style="text-transform:uppercase;letter-spacing:4px;font-family:ui-monospace,monospace"></div>
+    <p class="netHint" id="joinHint">Gib den Code des Hosts ein.</p>
+    <div class="btns"><button id="joinGo">Beitreten</button>
+      <button class="sec" onclick="netReset();showSetup()">Zurück</button></div>`);
+  $("#joinGo").onclick = ()=>{
+    const name = ($("#joinName").value.trim() || "Gast");
+    const code = ($("#joinCode").value.trim().toUpperCase());
+    if(code.length!==4){ $("#joinHint").textContent = "Bitte den 4-stelligen Code eingeben."; return; }
+    $("#joinHint").innerHTML = `Verbinde mit Raum <b>${code}</b> <span class="waitDots"></span>`;
+    guestJoin(code, name);
+  };
+}
+
+/* ================= Online (P2P) ================= */
+const NET_PREFIX = "techmono-";
+function netSet(state, txt){
+  const el = $("#netStatus");
+  el.className = "show " + state;
+  $("#netStatusTxt").textContent = txt;
+}
+function genCode(){
+  const a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return Array.from({length:4},()=>a[Math.floor(Math.random()*a.length)]).join("");
+}
+
+// --- Snapshot: kompletter sichtbarer Zustand vom Host an den Gast ---
+function captureSnapshot(){
+  const cells = [];
+  for(let i=0;i<40;i++){
+    const c = $("#cell"+i);
+    cells.push({
+      tok: c.querySelector(".tok").innerHTML,
+      owned: c.classList.contains("owned"),
+      oc: c.style.getPropertyValue("--oc"),
+      bld: (c.querySelector(".bld")||{}).textContent || ""
+    });
+  }
+  const t = $("#toast");
+  return {
+    t:"sync",
+    cur: S ? S.cur : 0,
+    players: $("#players").innerHTML,
+    actions: $("#actions").innerHTML,
+    portfolio: $("#portfolio").innerHTML,
+    turnInfo: $("#turnInfo").textContent,
+    dice: $("#dice").textContent,
+    log: $("#log").innerHTML,
+    cells,
+    overlay: $("#overlay").classList.contains("show") ? $("#modal").innerHTML : null,
+    toast: { html: t.innerHTML, show: t.classList.contains("show") },
+    win: $("#winFx").classList.contains("show") ? $("#winCard").innerHTML : null
+  };
+}
+function netBroadcast(){
+  if(net.mode!=="host" || !net.conn || !net.conn.open) return;
+  try{ net.conn.send(captureSnapshot()); }catch(e){}
+}
+
+// onclick-Attribute → data-act, damit Klicks auf dem Gast nicht lokal feuern
+function deferClicks(container){
+  container.querySelectorAll("[onclick]").forEach(el=>{
+    el.setAttribute("data-act", el.getAttribute("onclick"));
+    el.removeAttribute("onclick");
+  });
+}
+function applySnapshot(s){
+  $("#players").innerHTML = s.players;
+  $("#portfolio").innerHTML = s.portfolio;
+  $("#turnInfo").textContent = s.turnInfo;
+  $("#dice").textContent = s.dice;
+  const lg = $("#log"); lg.innerHTML = s.log; lg.scrollTop = lg.scrollHeight;
+  const A = $("#actions"); A.innerHTML = s.actions; deferClicks(A);
+  for(let i=0;i<40;i++){
+    const c = $("#cell"+i), d = s.cells[i];
+    c.querySelector(".tok").innerHTML = d.tok;
+    c.classList.toggle("owned", d.owned);
+    if(d.oc) c.style.setProperty("--oc", d.oc);
+    const bld = c.querySelector(".bld"); if(bld) bld.textContent = d.bld;
+  }
+  const ov = $("#overlay"), modal = $("#modal");
+  if(s.overlay!==null){ modal.innerHTML = s.overlay; deferClicks(modal); ov.classList.add("show"); }
+  else ov.classList.remove("show");
+  const t = $("#toast"); t.innerHTML = s.toast.html; t.classList.toggle("show", s.toast.show);
+  const wf = $("#winFx");
+  if(s.win!==null){
+    if(!wf.classList.contains("show")){
+      $("#winCard").innerHTML = s.win; deferClicks($("#winCard"));
+      wf.classList.add("show"); runConfetti();
+      requestAnimationFrame(()=>wf.classList.add("in"));
+    } else { $("#winCard").innerHTML = s.win; deferClicks($("#winCard")); }
+  } else if(wf.classList.contains("show")) closeWin();
+  applyTurnLock(s.cur);
+}
+
+// --- Host starten ---
+function hostStart(hostName, onConnect){
+  if(typeof Peer==="undefined"){ alert("Online-Modus nicht verfügbar (PeerJS konnte nicht laden)."); return; }
+  const code = genCode();
+  net.mode = "host"; net.guestSeat = 1; net.hostName = hostName;
+  netSet("off", "Code "+code+" · warte…");
+  net.peer = new Peer(NET_PREFIX+code, {debug:1});
+  net.peer.on("open", ()=> onConnect(code));
+  net.peer.on("error", e=> netSet("off", "Fehler: "+e.type));
+  net.peer.on("connection", conn=>{
+    net.conn = conn;
+    conn.on("open", ()=> netSet("on", "Gast verbunden"));
+    conn.on("data", d=> hostOnData(d));
+    conn.on("close", ()=> netSet("off", "Gast getrennt"));
+  });
+}
+function hostOnData(d){
+  if(d.t==="hello"){
+    net.guestName = d.name || "Gast";
+    if(net.onGuestJoin) net.onGuestJoin(net.guestName);
+  } else if(d.t==="act"){
+    runGuestAction(d.code);
+  }
+}
+// Aktion vom Gast: nur erlauben, wenn der Gast-Spieler gerade dran ist
+function runGuestAction(code){
+  const actor = pendingBuy ? pendingBuy.pid : pendingCard ? pendingCard.pid : (S? S.cur : -1);
+  const allowedAlways = /^(selectPortfolio|openManage|renderManage|hideModal|buildHouse|sellHouse|sellProp)\b/;
+  const isOwn = actor===net.guestSeat;
+  if(!isOwn && !allowedAlways.test(code)) return;        // nicht dran → ignorieren
+  if(/^(showSetup|confirmNewGame|newGame|closeWin)\b/.test(code)) return; // Host-only
+  try{ (0,eval)(code); }catch(e){}
+}
+
+// --- Gast beitreten ---
+function guestJoin(code, guestName){
+  if(typeof Peer==="undefined"){ alert("Online-Modus nicht verfügbar (PeerJS konnte nicht laden)."); return; }
+  net.mode = "guest"; net.guestSeat = 1; net.guestName = guestName;
+  S = null; // Gast führt keine Logik aus – nur spiegeln
+  netSet("off", "verbinde…");
+  net.peer = new Peer({debug:1});
+  net.peer.on("open", ()=>{
+    const conn = net.peer.connect(NET_PREFIX+code.toUpperCase(), {reliable:true});
+    net.conn = conn;
+    conn.on("open", ()=>{
+      netSet("on", "verbunden");
+      conn.send({t:"hello", name:guestName});
+      hideModal();
+    });
+    conn.on("data", s=>{ if(s.t==="sync") applySnapshot(s); });
+    conn.on("close", ()=> netSet("off", "Verbindung getrennt"));
+  });
+  net.peer.on("error", e=> netSet("off", e.type==="peer-unavailable" ? "Code nicht gefunden" : "Fehler: "+e.type));
+}
+
+// Klicks auf dem Gast an den Host weiterleiten (statt lokal auszuführen)
+document.addEventListener("click", ev=>{
+  if(!isGuest()) return;
+  const el = ev.target.closest("[data-act]");
+  if(!el) return;
+  if($("#actions").classList.contains("locked") && $("#actions").contains(el)) return;
+  if($("#overlay").classList.contains("locked") && $("#modal").contains(el)) return;
+  ev.preventDefault();
+  if(net.conn && net.conn.open) net.conn.send({t:"act", code: el.getAttribute("data-act")});
+}, true);
 
 /* ================= Init ================= */
 buildBoard();
